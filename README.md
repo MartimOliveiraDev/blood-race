@@ -1,6 +1,6 @@
 # Blood vs Rust vs JavaScript: reconciling a bank statement
 
-**Live:** https://lab.martimoliveira.com · race the engines on your own device, with fake data or your own CSVs (nothing is uploaded).
+**Live:** https://martimoliveiradev.github.io/blood-race/ · race the engines on your own device, with fake data or your own CSVs (nothing is uploaded).
 
 [Blood](https://github.com/anomalyco/blood) is a programming language released in December 2026, aimed at AI coding agents.
 I wanted to see how it does on work I know from banking: matching every line of a bank statement
