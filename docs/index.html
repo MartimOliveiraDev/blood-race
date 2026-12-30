@@ -95,17 +95,17 @@
     </ul>
     <div class="table-wrap">
     <table class="stats">
-      <caption>By the numbers · 1,000,000 ledger rows · MacBook Air (Apple silicon)</caption>
+      <caption>By the numbers · 1,000,000 ledger rows · MacBook Air (Apple silicon) · <span class="best-key">highlighted</span> = better in that row</caption>
       <thead><tr><th></th><th>Blood</th><th>Rust</th><th>JavaScript</th><th>Python</th></tr></thead>
       <tbody>
-        <tr><th>Run time, native (median of 5)</th><td>642 ms</td><td>473 ms</td><td>2,267 ms <small>Node</small></td><td>7,736 ms</td></tr>
-        <tr><th>Run time, this browser (median of 3)</th><td>1,028 ms</td><td>738 ms</td><td>2,067 ms</td><td>–</td></tr>
-        <tr><th>Clean build</th><td>0.97 s</td><td>3.58 s</td><td>–</td><td>–</td></tr>
-        <tr><th>Rebuild after changing 1 line</th><td>0.58 s</td><td>3.08 s</td><td>–</td><td>–</td></tr>
-        <tr><th>Type-check after changing 1 line</th><td>0.10 s</td><td>0.19 s</td><td>–</td><td>–</td></tr>
-        <tr><th>Run its unit tests</th><td>1.07 s</td><td>7.14 s</td><td>–</td><td>–</td></tr>
-        <tr><th>WebAssembly module (gzipped)</th><td>47 KB (19 KB)</td><td>50 KB (19 KB)</td><td>–</td><td>–</td></tr>
-        <tr><th>Native program</th><td>219 KB</td><td>416 KB</td><td>–</td><td>–</td></tr>
+        <tr><th>Run time, native (median of 5)</th><td>642 ms</td><td class="best">473 ms</td><td>2,267 ms <small>Node</small></td><td>7,736 ms</td></tr>
+        <tr><th>Run time, this browser (median of 3)</th><td>1,028 ms</td><td class="best">738 ms</td><td>2,067 ms</td><td>–</td></tr>
+        <tr><th>Clean build</th><td class="best">0.97 s</td><td>3.58 s</td><td>–</td><td>–</td></tr>
+        <tr><th>Rebuild after changing 1 line</th><td class="best">0.58 s</td><td>3.08 s</td><td>–</td><td>–</td></tr>
+        <tr><th>Type-check after changing 1 line</th><td class="best">0.10 s</td><td>0.19 s</td><td>–</td><td>–</td></tr>
+        <tr><th>Run its unit tests</th><td class="best">1.07 s</td><td>7.14 s</td><td>–</td><td>–</td></tr>
+        <tr><th>WebAssembly module (gzipped)</th><td class="best">47 KB (19 KB)</td><td>50 KB (19 KB)</td><td>–</td><td>–</td></tr>
+        <tr><th>Native program</th><td class="best">219 KB</td><td>416 KB</td><td>–</td><td>–</td></tr>
         <tr><th>Lines of code (with tests)</th><td>672</td><td>415</td><td>164</td><td>152</td></tr>
         <tr><th>Toolchain on disk</th><td>248 MB <small>+1.6 GB LLVM for WebAssembly</small></td><td>1.4 GB</td><td>–</td><td>–</td></tr>
         <tr><th>20 edge cases + 1M identical</th><td>pass</td><td>pass</td><td>pass</td><td>pass</td></tr>
