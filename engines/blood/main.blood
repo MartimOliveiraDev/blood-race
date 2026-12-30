@@ -1,0 +1,762 @@
+namespace recon
+
+// Bank reconciliation v2: see SPEC.md. Mirrors site/recon-core.js step for step.
+
+const ERR_HEADER: u64 = 1
+const ERR_AMOUNT: u64 = 2
+const ERR_DATE: u64 = 3
+const ERR_QUOTE: u64 = 4
+const ERR_UTF8: u64 = 5
+const ERR_COLUMNS: u64 = 6
+
+/// A problem with one line, before we know where it is (SPEC error code 1-6).
+@derive(Copy)
+pub struct Bad {
+    code: u64
+}
+
+/// A located failure: file 1 = ledger, 2 = bank; line 0 = whole file.
+@derive(Copy)
+pub struct RecErr {
+    file: u64
+    line: u64
+    code: u64
+}
+
+/// One non-matched result: kind 1-4, physical line numbers (0 = none).
+@derive(Copy)
+pub struct Exception {
+    kind: u64
+    bank_line: u64
+    ledger_line: u64
+}
+
+/// Result of a successful run.
+pub struct Outcome {
+    counts: Vec<u64>
+    exceptions: Vec<Exception>
+}
+
+// ---------------------------------------------------------------- fields
+
+priv fn is_space(c: u8) -> bool {
+    c == ' ' || c == '\t'
+}
+
+priv fn is_digit(c: u8) -> bool {
+    c >= '0' && c <= '9'
+}
+
+/// Split one line into fields. Each field's bytes are appended to `buf`; `ends[k]` is where field k stops.
+pub fn split_fields(line: [u8], sep: u8, mut buf: std.bytes.Bytes, mut ends: Vec<u64>) fails { Bad } {
+    buf.clear()
+    ends.clear()
+    let n = line.len()
+    let i: u64 = 0
+    loop {
+        while i < n && is_space(line[i]) {
+            i += 1
+        }
+        if i < n && line[i] == '"' {
+            i += 1
+            loop {
+                if i >= n {
+                    fail Bad { code: ERR_QUOTE }
+                }
+                let c = line[i]
+                if c == '"' {
+                    if i + 1 < n && line[i + 1] == '"' {
+                        buf.push_byte('"')
+                        i += 2
+                    } else {
+                        i += 1
+                        break
+                    }
+                } else {
+                    buf.push_byte(c)
+                    i += 1
+                }
+            }
+            while i < n && is_space(line[i]) {
+                i += 1
+            }
+            if i < n && line[i] != sep {
+                fail Bad { code: ERR_QUOTE }
+            }
+        } else {
+            let j = i
+            while j < n && line[j] != sep {
+                j += 1
+            }
+            let a = i
+            let b = j
+            while a < b && is_space(line[a]) {
+                a += 1
+            }
+            while b > a && is_space(line[b - 1]) {
+                b -= 1
+            }
+            buf.push_bytes(line[a..b])
+            i = j
+        }
+        ends.push(buf.len())
+        if i >= n {
+            break
+        }
+        i += 1
+        if i >= n {
+            ends.push(buf.len())
+            break
+        }
+    }
+}
+
+priv fn field(buf: std.bytes.Bytes, ends: Vec<u64>, k: u64) -> [u8] {
+    let from = if k == 0 { 0 } else { ends[k - 1] }
+    buf.view_range(from, ends[k])
+}
+
+// ---------------------------------------------------------------- amounts
+
+/// Amount text -> integer cents (SPEC "Amounts"), no floating point.
+pub fn parse_amount(raw: [u8]) -> i64 fails { Bad } {
+    let a: u64 = 0
+    let b = raw.len()
+    while a < b && is_space(raw[a]) {
+        a += 1
+    }
+    while b > a && is_space(raw[b - 1]) {
+        b -= 1
+    }
+    if a == b {
+        fail Bad { code: ERR_AMOUNT }
+    }
+    let neg = false
+    if raw[a] == '+' || raw[a] == '-' {
+        neg = raw[a] == '-'
+        a += 1
+    }
+    if a == b || !is_digit(raw[a]) || !is_digit(raw[b - 1]) {
+        fail Bad { code: ERR_AMOUNT }
+    }
+    // Position of the last separator (b = none).
+    let last = b
+    for i in a..b {
+        let c = raw[i]
+        if c == '.' || c == ',' {
+            last = i
+        } else if !is_digit(c) {
+            fail Bad { code: ERR_AMOUNT }
+        }
+    }
+    let whole_end = b
+    let dec_start = b
+    let thou: u8 = 0
+    if last < b {
+        let k = b - last - 1
+        if k == 1 || k == 2 {
+            whole_end = last
+            dec_start = last + 1
+            thou = if raw[last] == '.' { ',' } else { '.' }
+        } else if k == 3 {
+            thou = raw[last]
+        } else {
+            fail Bad { code: ERR_AMOUNT }
+        }
+    }
+    // Whole part: digits, optionally grouped by `thou` (first group 1-3, then exactly 3).
+    let whole: i64 = 0
+    let ndigits: u64 = 0
+    let group: u64 = 0
+    let groups: u64 = 0
+    for i in a..whole_end {
+        let c = raw[i]
+        if is_digit(c) {
+            whole = whole * 10 + (c - '0').to_i64()
+            ndigits += 1
+            group += 1
+            if ndigits > 13 {
+                fail Bad { code: ERR_AMOUNT }
+            }
+        } else if c != thou {
+            fail Bad { code: ERR_AMOUNT }
+        } else {
+            if (groups == 0 && (group < 1 || group > 3)) || (groups > 0 && group != 3) {
+                fail Bad { code: ERR_AMOUNT }
+            }
+            groups += 1
+            group = 0
+        }
+    }
+    if groups > 0 && group != 3 {
+        fail Bad { code: ERR_AMOUNT }
+    }
+    let dec: i64 = 0
+    let k = b - dec_start
+    if k == 1 {
+        dec = (raw[dec_start] - '0').to_i64() * 10
+    } else if k == 2 {
+        dec = (raw[dec_start] - '0').to_i64() * 10 + (raw[dec_start + 1] - '0').to_i64()
+    }
+    let cents = whole * 100 + dec
+    if neg { 0 - cents } else { cents }
+}
+
+// ---------------------------------------------------------------- dates
+
+priv fn digits_value(s: [u8], from: u64, to: u64) -> Option<i64> {
+    let v: i64 = 0
+    for i in from..to {
+        if !is_digit(s[i]) {
+            return .None
+        }
+        v = v * 10 + (s[i] - '0').to_i64()
+    }
+    .Some(v)
+}
+
+/// Year (4 digits), month and day (2 digits each) read at the given offsets.
+priv fn ymd(s: [u8], y_at: u64, m_at: u64, d_at: u64) -> Option<(i64, i64, i64)> {
+    let y = digits_value(s, y_at, y_at + 4)?
+    let m = digits_value(s, m_at, m_at + 2)?
+    let d = digits_value(s, d_at, d_at + 2)?
+    .Some((y, m, d))
+}
+
+/// Days since 1970-01-01 for a valid civil date (Howard Hinnant's algorithm, years >= 0).
+pub fn days_from_civil(year: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let yoe = y - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+/// `YYYY-MM-DD`, `DD/MM/YYYY` or `DD-MM-YYYY` -> days since 1970-01-01 (SPEC "Dates").
+pub fn parse_date(raw: [u8]) -> i64 fails { Bad } {
+    let a: u64 = 0
+    let b = raw.len()
+    while a < b && is_space(raw[a]) {
+        a += 1
+    }
+    while b > a && is_space(raw[b - 1]) {
+        b -= 1
+    }
+    if b - a != 10 {
+        fail Bad { code: ERR_DATE }
+    }
+    let s = raw[a..b]
+    let parts: Option<(i64, i64, i64)> = if s[4] == '-' && s[7] == '-' {
+        ymd(s, 0, 5, 8)
+    } else if (s[2] == '/' || s[2] == '-') && s[5] == s[2] {
+        ymd(s, 6, 3, 0)
+    } else {
+        .None
+    }
+    let .Some((y, m, d)) = parts else {
+        fail Bad { code: ERR_DATE }
+    }
+    if y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 {
+        fail Bad { code: ERR_DATE }
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+    let dim: i64 = if m == 2 {
+        if leap { 29 } else { 28 }
+    } else if m == 4 || m == 6 || m == 9 || m == 11 {
+        30
+    } else {
+        31
+    }
+    if d > dim {
+        fail Bad { code: ERR_DATE }
+    }
+    days_from_civil(y, m, d)
+}
+
+// ---------------------------------------------------------------- references
+
+/// Upper-case ASCII letters, drop everything that is not A-Z or 0-9.
+pub fn norm_ref(raw: [u8]) -> str {
+    let out = ""
+    for c in raw {
+        if c >= 'a' && c <= 'z' {
+            std.text.push_byte(mut out, c - 32)
+        } else if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+            std.text.push_byte(mut out, c)
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- tables
+
+/// Walks a CSV buffer line by line.
+@derive(Copy)
+priv struct Cursor {
+    pos: u64
+    line: u64
+}
+
+@derive(Copy)
+priv struct Span {
+    from: u64
+    to: u64
+}
+
+priv fn is_blank(text: [u8], sp: Span) -> bool {
+    for i in sp.from..sp.to {
+        if !is_space(text[i]) {
+            return false
+        }
+    }
+    true
+}
+
+/// Next non-blank line (trailing CR removed), counting every physical line.
+priv fn next_line(mut c: Cursor, text: [u8]) -> Option<Span> {
+    let n = text.len()
+    while c.pos < n {
+        let e = c.pos
+        while e < n && text[e] != '\n' {
+            e += 1
+        }
+        let sp = Span { from: c.pos, to: if e > c.pos && text[e - 1] == '\r' { e - 1 } else { e } }
+        c.pos = e + 1
+        c.line += 1
+        if !is_blank(text, sp) {
+            return .Some(sp)
+        }
+    }
+    .None
+}
+
+priv fn skip_bom(text: [u8], at: u64) -> u64 {
+    if text.len() >= at + 3 && text[at] == 0xEF && text[at + 1] == 0xBB && text[at + 2] == 0xBF { at + 3 } else { at }
+}
+
+priv fn name_is(f: [u8], name: str) -> bool {
+    if f.len() != name.len() {
+        return false
+    }
+    for i in 0..f.len() {
+        let c = f[i]
+        let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if lower != name.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn find_col(buf: std.bytes.Bytes, ends: Vec<u64>, name: str) -> Option<u64> {
+    for k in 0..ends.len() {
+        if name_is(field(buf, ends, k), name) {
+            return .Some(k)
+        }
+    }
+    .None
+}
+
+/// Column indexes of reference, date, amount, plus the separator.
+@derive(Copy)
+priv struct Cols {
+    sep: u8
+    r: u64
+    date: u64
+    amount: u64
+    need: u64
+}
+
+/// Read up to the header line. `ref_first` / `ref_second` are the reference column names in the order to try.
+priv fn read_header(mut c: Cursor, text: [u8], file: u64, ref_first: str, ref_second: str, mut buf: std.bytes.Bytes, mut ends: Vec<u64>) -> Cols fails { RecErr } {
+    let .Some(sp) = next_line(mut c, text) else {
+        fail RecErr { file, line: 0, code: ERR_HEADER }
+    }
+    let line = text[sp.from..sp.to]
+    let has_semi = false
+    let has_comma = false
+    for ch in line {
+        if ch == ';' {
+            has_semi = true
+        } else if ch == ',' {
+            has_comma = true
+        }
+    }
+    let sep: u8 = if has_semi && !has_comma { ';' } else { ',' }
+    split_fields(line, sep, mut buf, mut ends) catch {
+        Bad { code } => fail RecErr { file, line: c.line, code },
+    }
+    let first = find_col(buf, ends, ref_first)
+    let r = if first.is_some() { first } else { find_col(buf, ends, ref_second) }
+    let date = find_col(buf, ends, "date")
+    let amount = find_col(buf, ends, "amount")
+    let .Some(ri) = r else {
+        fail RecErr { file, line: c.line, code: ERR_HEADER }
+    }
+    let .Some(di) = date else {
+        fail RecErr { file, line: c.line, code: ERR_HEADER }
+    }
+    let .Some(ai) = amount else {
+        fail RecErr { file, line: c.line, code: ERR_HEADER }
+    }
+    Cols { sep, r: ri, date: di, amount: ai, need: std.num.max(ri, std.num.max(di, ai)) + 1 }
+}
+
+/// Split a data line and check it has every column we need.
+priv fn read_row(text: [u8], sp: Span, cols: Cols, mut buf: std.bytes.Bytes, mut ends: Vec<u64>) fails { Bad } {
+    split_fields(text[sp.from..sp.to], cols.sep, mut buf, mut ends)?
+    if ends.len() < cols.need {
+        fail Bad { code: ERR_COLUMNS }
+    }
+}
+
+// ---------------------------------------------------------------- matching
+
+/// Reconcile two CSV byte buffers (SPEC "Matching"). `report` receives progress every 50,000 data lines.
+pub fn reconcile(ledger: [u8], bank: [u8], report: (u32, u64, u64, u64, u64, u64) -> ()) -> Outcome fails { RecErr } {
+    if !std.bytes.is_valid_utf8(ledger) {
+        fail RecErr { file: 1, line: 0, code: ERR_UTF8 }
+    }
+    let buf = std.bytes.Bytes.new()
+    let ends: Vec<u64> = []
+    let ldays: Vec<i64> = []
+    let lcents: Vec<i64> = []
+    let lline: Vec<u64> = []
+    let used: Vec<bool> = []
+    let by_ref: Map<str, Vec<u64>> = Map.new()
+    let by_amount: Map<i64, Vec<u64>> = Map.new()
+
+    // The JS reference drops a BOM twice: once in TextDecoder, once in readTable.
+    let lc = Cursor { pos: skip_bom(ledger, skip_bom(ledger, 0)), line: 0 }
+    let lcols = read_header(mut lc, ledger, 1, "ref", "reference", mut buf, mut ends)?
+    while next_line(mut lc, ledger) is .Some(sp) {
+        let row: Option<Bad> = try {
+            read_row(ledger, sp, lcols, mut buf, mut ends)?
+            let c = parse_amount(field(buf, ends, lcols.amount))?
+            let d = parse_date(field(buf, ends, lcols.date))?
+            let r = norm_ref(field(buf, ends, lcols.r))
+            let i = ldays.len()
+            ldays.push(d)
+            lcents.push(c)
+            lline.push(lc.line)
+            used.push(false)
+            if !r.is_empty() {
+                by_ref.push_entry(r, i)
+            }
+            by_amount.push_entry(c, i)
+            if (i + 1) % 50000 == 0 {
+                report(1, i + 1, 0, 0, 0, 0)
+            }
+            .None
+        } catch {
+            Bad { code } => .Some(Bad { code }),
+        }
+        if row is .Some(e) {
+            fail RecErr { file: 1, line: lc.line, code: e.code }
+        }
+    }
+
+    if !std.bytes.is_valid_utf8(bank) {
+        fail RecErr { file: 2, line: 0, code: ERR_UTF8 }
+    }
+    let counts: Vec<u64> = [0, 0, 0, 0, 0]
+    let exceptions: Vec<Exception> = []
+    let seen: u64 = 0
+    let bc = Cursor { pos: skip_bom(bank, skip_bom(bank, 0)), line: 0 }
+    let bcols = read_header(mut bc, bank, 2, "reference", "ref", mut buf, mut ends)?
+    while next_line(mut bc, bank) is .Some(sp) {
+        let parsed: Result<(i64, i64, str), Bad> = try {
+            read_row(bank, sp, bcols, mut buf, mut ends)?
+            let c = parse_amount(field(buf, ends, bcols.amount))?
+            let d = parse_date(field(buf, ends, bcols.date))?
+            (c, d, norm_ref(field(buf, ends, bcols.r)))
+        }
+        let (c, d, r) = match move parsed {
+            .Ok(v) => v,
+            .Err(e) => fail RecErr { file: 2, line: bc.line, code: e.code },
+        }
+        let line = bc.line
+        let done = false
+        // Rule 1: same reference.
+        if !r.is_empty() {
+            if by_ref.get_view(r) is .Some(ids) {
+                let first_unused = used.len()
+                let same = used.len()
+                for i in ids {
+                    if !used[i] {
+                        if first_unused == used.len() {
+                            first_unused = i
+                        }
+                        if lcents[i] == c {
+                            same = i
+                            break
+                        }
+                    }
+                }
+                if same < used.len() {
+                    used.set(same, true) ?? ()
+                    counts.set(0, counts[0] + 1) ?? ()
+                    done = true
+                } else if first_unused < used.len() {
+                    used.set(first_unused, true) ?? ()
+                    counts.set(1, counts[1] + 1) ?? ()
+                    exceptions.push(Exception { kind: 1, bank_line: line, ledger_line: lline[first_unused] })
+                    done = true
+                }
+            }
+        }
+        // Rule 2: same amount, closest date within 3 days (ties: first in file order).
+        if !done {
+            let best = used.len()
+            let best_gap: i64 = 4
+            if by_amount.get_view(c) is .Some(ids) {
+                for j in ids {
+                    if !used[j] {
+                        let gap = if ldays[j] > d { ldays[j] - d } else { d - ldays[j] }
+                        if gap < best_gap {
+                            best_gap = gap
+                            best = j
+                            if gap == 0 {
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            if best < used.len() {
+                used.set(best, true) ?? ()
+                counts.set(2, counts[2] + 1) ?? ()
+                exceptions.push(Exception { kind: 2, bank_line: line, ledger_line: lline[best] })
+            } else {
+                // Rule 3: nothing fits.
+                counts.set(3, counts[3] + 1) ?? ()
+                exceptions.push(Exception { kind: 3, bank_line: line, ledger_line: 0 })
+            }
+        }
+        seen += 1
+        if seen % 50000 == 0 {
+            report(2, seen, counts[0], counts[1], counts[2], counts[3])
+        }
+    }
+    for i in 0..used.len() {
+        if !used[i] {
+            counts.set(4, counts[4] + 1) ?? ()
+            exceptions.push(Exception { kind: 4, bank_line: 0, ledger_line: lline[i] })
+        }
+    }
+    Outcome { counts, exceptions }
+}
+
+// ---------------------------------------------------------------- native CLI
+
+/// The run as one JSON line, byte-identical to JavaScript `JSON.stringify` of the JS result.
+pub fn to_json(o: Outcome) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(32 + o.exceptions.len() * 16)
+    out.push_str("{\"status\":0,\"counts\":[")
+    for k in 0..o.counts.len() {
+        if k > 0 {
+            out.push_byte(',')
+        }
+        out.push_u64(o.counts[k])
+    }
+    out.push_str("],\"exceptions\":[")
+    for k in 0..o.exceptions.len() {
+        let e = o.exceptions[k]
+        if k > 0 {
+            out.push_byte(',')
+        }
+        out.push_byte('[')
+        out.push_u64(e.kind)
+        out.push_byte(',')
+        out.push_u64(e.bank_line)
+        out.push_byte(',')
+        out.push_u64(e.ledger_line)
+        out.push_byte(']')
+    }
+    out.push_str("]}\n")
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let a = std.os.args()
+    let lpath = a.get_cloned(0) ?? "data/ledger.csv"
+    let bpath = a.get_cloned(1) ?? "data/bank.csv"
+    try {
+        let lt = std.sys.Fs.read(lpath)?
+        let bt = std.sys.Fs.read(bpath)?
+        let t = std.time.Timer.start()
+        let r: Result<Outcome, RecErr> = try reconcile(lt, bt) { _a, _b, _c, _d, _e, _f => () }
+        let ms = t.elapsed_ms()
+        match move r {
+            .Ok(o) => std.sys.Stdio.write_out(to_json(o).view_of())?,
+            .Err(e) => std.sys.Stdio.write_out(std.bytes.of_str("{\"status\":1,\"file\":${e.file},\"line\":${e.line},\"code\":${e.code}}\n"))?,
+        }
+        std.sys.Stdio.eprintln("ms=$ms")
+        0
+    } catch {
+        std.sys.IoError { path: p, .. } => {
+            std.sys.Stdio.eprintln("I/O error: $p")
+            2
+        },
+    }
+}
+
+// ---------------------------------------------------------------- WebAssembly
+
+/// Host callback: phase (1 = reading ledger, 2 = matching bank lines), lines done, running counts.
+extern service Progress {
+    fn report(phase: u32, done: u64, matched: u64, differs: u64, by_amount_date: u64, only_bank: u64) = "progress"
+}
+
+/// Browser entry. Writes the 80-byte header [status, file, line, code, c0..c4, n] (LE u64)
+/// then n x [kind, bank_line, ledger_line] (LE u32). Returns 0, or 2 if `out` is too small.
+@export("reconcile")
+pub fn reconcile_export(ledger: [u8], bank: [u8], mut out: [u8]) -> i32 needs { Progress } {
+    let r: Result<Outcome, RecErr> = try reconcile(ledger, bank) { ph, n, m, d, f, b => Progress.report(ph, n, m, d, f, b) }
+    if out.len() < 80 {
+        return 2
+    }
+    for k in 0..80 {
+        out[k] = 0
+    }
+    match move r {
+        .Ok(o) => {
+            let n = o.exceptions.len()
+            if out.len() < 80 + 12 * n {
+                return 2
+            }
+            for k in 0..5 {
+                put_u64(mut out, 32 + 8 * k, o.counts[k])
+            }
+            put_u64(mut out, 72, n)
+            for k in 0..n {
+                let e = o.exceptions[k]
+                put_u32(mut out, 80 + 12 * k, e.kind)
+                put_u32(mut out, 84 + 12 * k, e.bank_line)
+                put_u32(mut out, 88 + 12 * k, e.ledger_line)
+            }
+        },
+        .Err(e) => {
+            put_u64(mut out, 0, 1)
+            put_u64(mut out, 8, e.file)
+            put_u64(mut out, 16, e.line)
+            put_u64(mut out, 24, e.code)
+        },
+    }
+    0
+}
+
+priv fn put_u64(mut out: [u8], at: u64, v: u64) {
+    for k in 0..8 {
+        out[at + k] = ((v >> (k * 8)) & 255).to_u8()
+    }
+}
+
+priv fn put_u32(mut out: [u8], at: u64, v: u64) {
+    for k in 0..4 {
+        out[at + k] = ((v >> (k * 8)) & 255).to_u8()
+    }
+}
+
+// ---------------------------------------------------------------- tests
+
+priv fn amount(s: str) -> i64 fails { Bad } {
+    parse_amount(std.bytes.of_str(s))?
+}
+
+priv fn amount_code(s: str) -> u64 {
+    parse_amount(std.bytes.of_str(s)) catch {
+        Bad { code } => return code,
+    }
+    0
+}
+
+priv fn date_code(s: str) -> u64 {
+    parse_date(std.bytes.of_str(s)) catch {
+        Bad { code } => return code,
+    }
+    0
+}
+
+test "amounts: decimals, thousands and signs" {
+    assert amount("12")? == 1200
+    assert amount("12.5")? == 1250
+    assert amount("-12.50")? == -1250
+    assert amount("+0,99")? == 99
+    assert amount("1.234")? == 123400
+    assert amount("1,234")? == 123400
+    assert amount("1.234,56")? == 123456
+    assert amount("1,234,567.8")? == 123456780
+    assert amount(" 42 ")? == 4200
+    assert amount("9999999999999.99")? == 999999999999999
+}
+
+test "amounts: malformed text is error 2" {
+    assert amount_code("") == 2
+    assert amount_code("-") == 2
+    assert amount_code("1.2345") == 2
+    assert amount_code("12.") == 2
+    assert amount_code(".5") == 2
+    assert amount_code("1.234.56") == 2
+    assert amount_code("12,34,567") == 2
+    assert amount_code("1234.567") == 2
+    assert amount_code("1,234.567") == 2
+    assert amount_code("1.234,567") == 2
+    assert amount_code("12a") == 2
+    assert amount_code("--1") == 2
+    assert amount_code("10000000000000") == 2
+}
+
+test "dates: three formats and calendar checks" {
+    assert parse_date(std.bytes.of_str("1970-01-01"))? == 0
+    assert parse_date(std.bytes.of_str("2024-02-29"))? == 19782
+    assert parse_date(std.bytes.of_str("29/02/2024"))? == 19782
+    assert parse_date(std.bytes.of_str("29-02-2024"))? == 19782
+    assert parse_date(std.bytes.of_str("2000-02-29"))? == 11016
+    assert date_code("2026-02-30") == 3
+    assert date_code("2023-02-29") == 3
+    assert date_code("1900-02-29") == 3
+    assert date_code("2026-13-01") == 3
+    assert date_code("1899-12-31") == 3
+    assert date_code("2026/01/01") == 3
+    assert date_code("01/01-2026") == 3
+    assert date_code("2026-1-01") == 3
+}
+
+test "references are normalised" {
+    assert norm_ref(std.bytes.of_str("inv-1001 ")) == "INV1001"
+    assert norm_ref(std.bytes.of_str(" #a/b 7 ")) == "AB7"
+    assert norm_ref(std.bytes.of_str("--")) == ""
+}
+
+test "quoted fields" {
+    let buf = std.bytes.Bytes.new()
+    let ends: Vec<u64> = []
+    split_fields(std.bytes.of_str(" \"a,\"\"b\"\" \" , c,"), ',', mut buf, mut ends)?
+    assert ends.len() == 3
+    assert field(buf, ends, 0) == std.bytes.of_str("a,\"b\" ").view_of()
+    assert field(buf, ends, 1) == std.bytes.of_str("c").view_of()
+    assert field(buf, ends, 2).len() == 0
+}
+
+test "any cent value survives formatting with and without thousands separators" (seed: u64, mut random: std.Tape) {
+    let c: i64 = random.pick(1000000000000).to_i64()
+    let whole = c / 100
+    let rest = c % 100
+    let frac = if rest < 10 { "0$rest" } else { "$rest" }
+    let plain = "$whole"
+    // Group the whole part in threes, alternating which character separates thousands.
+    let grouped = ""
+    for i in 0..plain.len() {
+        if i > 0 && (plain.len() - i) % 3 == 0 {
+            grouped.push(if seed % 2 == 0 { "," } else { "." })
+        }
+        grouped.push(plain[i..i + 1])
+    }
+    let dot = if seed % 2 == 0 { "." } else { "," }
+    assert amount("$plain$dot$frac")? == c
+    assert amount("$grouped$dot$frac")? == c
+    assert amount("-$grouped$dot$frac")? == 0 - c
+}

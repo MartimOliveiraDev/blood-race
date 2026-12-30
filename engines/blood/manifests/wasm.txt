@@ -1,0 +1,9 @@
+Package {
+    name: "recon"
+    version: "0.1.0"
+    entry: "recon.main"
+    ffi: Ffi {
+        symbols: ["reconcile", "progress"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

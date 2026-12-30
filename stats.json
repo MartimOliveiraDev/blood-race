@@ -1,0 +1,55 @@
+{
+ "correctness": {
+  "blood": "ALL PASS",
+  "rust": "ALL PASS",
+  "javascript": "ALL PASS",
+  "python": "ALL PASS"
+ },
+ "lines_of_code": {
+  "blood": 672,
+  "rust": 415,
+  "javascript": 164,
+  "python": 152
+ },
+ "native_ms_median5": {
+  "blood": 642,
+  "rust": 473,
+  "javascript_node": 2267,
+  "python": 7736
+ },
+ "build_s": {
+  "blood": {
+   "clean": 0.97,
+   "no_change": 0.23,
+   "check_after_1_line": 0.1,
+   "rebuild_after_1_line": 0.58,
+   "tests": 1.07,
+   "wasm": 0.15
+  },
+  "rust": {
+   "clean": 3.58,
+   "no_change": 0.04,
+   "check_after_1_line": 0.19,
+   "rebuild_after_1_line": 3.08,
+   "tests": 7.14,
+   "wasm": 0.76
+  }
+ },
+ "sizes_bytes": {
+  "blood": {
+   "native": 218998,
+   "wasm": 47414,
+   "wasm_gzip": 19183
+  },
+  "rust": {
+   "native": 416080,
+   "wasm": 50273,
+   "wasm_gzip": 19001
+  }
+ },
+ "toolchain_disk": {
+  "blood": "248M",
+  "rust": "1.4G",
+  "llvm_lld_for_blood_wasm": "1.6G"
+ }
+}

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood vs Rust: reconcile a bank statement in your browser</title>
+<meta name="description" content="Race Blood, an 18-day-old programming language, against Rust or JavaScript on a real back-office job: matching a bank statement against a ledger, live on your own device.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header class="intro">
+    <p class="kicker">An experiment with Blood 0.0.28</p>
+    <h1>Same bank statement. Two languages. Who reconciles it first?</h1>
+    <p class="lede">Blood is a programming language released 18 days ago, built for AI coding agents. Here it does a job I know from banking: match every line of a bank statement against the company's ledger. Same rules on both sides, running live on your device.</p>
+  </header>
+
+  <section class="block" aria-labelledby="dataTitle">
+    <div class="block-head">
+      <h2 id="dataTitle">The data</h2>
+      <div class="tabs" role="tablist" aria-label="Data source">
+        <button role="tab" aria-selected="true" data-src="gen">Fake data</button>
+        <button role="tab" aria-selected="false" data-src="csv">My own CSVs</button>
+      </div>
+    </div>
+
+    <div id="paneGen">
+      <div class="sizes" role="radiogroup" aria-label="Ledger size">
+        <button role="radio" aria-checked="false" data-n="100000"><b>100K</b><span>rows</span></button>
+        <button role="radio" aria-checked="false" data-n="500000"><b>500K</b><span>rows</span></button>
+        <button role="radio" aria-checked="true" data-n="1000000"><b>1M</b><span>rows</span></button>
+      </div>
+      <p class="note">A ledger and a bank statement with the usual mess: wrong amounts, missing references, late postings, bank fees and payments that never arrived. Built on your device, nothing downloaded.</p>
+    </div>
+
+    <div id="paneCsv" hidden>
+      <div class="drops">
+        <label class="drop"><input type="file" accept=".csv,text/csv" data-kind="ledger"><span class="drop-title">Ledger</span><code>ref,date,amount</code><span class="file">Drop a file or click to choose</span></label>
+        <label class="drop"><input type="file" accept=".csv,text/csv" data-kind="bank"><span class="drop-title">Bank statement</span><code>txid,date,amount,reference</code><span class="file">Drop a file or click to choose</span></label>
+      </div>
+      <p class="note">Header line first, dates like <code>2026-03-13</code>, amounts like <code>1234.56</code>. Your files never leave this page. <a href="#" id="sample">Get a small example</a></p>
+    </div>
+
+    <p class="data-status" id="dataStatus" aria-live="polite">Building 1,000,000 rows…</p>
+  </section>
+
+  <section class="block race" aria-labelledby="raceTitle">
+    <div class="block-head">
+      <h2 id="raceTitle">The race</h2>
+      <label class="toggle"><input type="checkbox" id="sequential"><span>Run one after the other</span></label>
+    </div>
+
+    <div class="lanes">
+      <article class="lane" id="laneA" data-lang="blood">
+        <header class="lane-head">
+          <h3>Blood</h3>
+          <span class="chip">WebAssembly</span>
+        </header>
+        <p class="clock"><span class="ms" id="msA">0</span> <span class="unit">ms</span></p>
+        <div class="stage"><span id="stageA">Waiting to start</span><span id="pctA"></span></div>
+        <div class="bar"><i id="barA"></i></div>
+        <canvas class="tape" id="tapeA" width="120" height="36" aria-hidden="true"></canvas>
+        <dl class="counts" id="countsA"></dl>
+      </article>
+
+      <article class="lane" id="laneB" data-lang="rust">
+        <header class="lane-head">
+          <label class="pick"><span class="sr">Opponent</span>
+            <select id="opponent"><option value="rust">Rust</option><option value="js">JavaScript</option></select>
+          </label>
+          <span class="chip" id="chipB">WebAssembly</span>
+        </header>
+        <p class="clock"><span class="ms" id="msB">0</span> <span class="unit">ms</span></p>
+        <div class="stage"><span id="stageB">Waiting to start</span><span id="pctB"></span></div>
+        <div class="bar"><i id="barB"></i></div>
+        <canvas class="tape" id="tapeB" width="120" height="36" aria-hidden="true"></canvas>
+        <dl class="counts" id="countsB"></dl>
+      </article>
+    </div>
+
+    <div class="actions">
+      <button class="go" id="go" disabled>Start the race</button>
+    </div>
+    <div class="verdict" id="verdict" aria-live="polite" hidden></div>
+    <div class="actions"><button class="ghost" id="report" hidden>Download the exceptions (CSV)</button></div>
+  </section>
+
+  <section class="block notes" aria-labelledby="notesTitle">
+    <h2 id="notesTitle">What I found</h2>
+    <ul>
+      <li><b>Rust is faster at running the job.</b> In this browser test Rust took about 0.74 s against Blood's 1.03 s for a million rows (1.4×). Natively on my Mac: Rust 0.47 s, Blood 0.64 s.</li>
+      <li><b>Blood is about twice as fast as JavaScript</b> (1.03 s against 2.05 s in the browser).</li>
+      <li><b>Blood wins on build speed:</b> a clean build in about 1 second against 3.6 for Rust, and 0.6 against 3.1 seconds to rebuild after changing one line. That's the part that matters for AI agents editing code all day.</li>
+      <li>Both engines were written by an AI coding agent (Claude) from the same spec. The Blood one hit two compile errors on the way, both with a clear message; the Rust one hit none. Blood's own docs say it's pre-alpha: not for production, cryptography unaudited.</li>
+    </ul>
+    <div class="table-wrap">
+    <table class="stats">
+      <caption>By the numbers · 1,000,000 ledger rows · MacBook Air (Apple silicon)</caption>
+      <thead><tr><th></th><th>Blood</th><th>Rust</th><th>JavaScript</th><th>Python</th></tr></thead>
+      <tbody>
+        <tr><th>Run time, native (median of 5)</th><td>642 ms</td><td>473 ms</td><td>2,267 ms <small>Node</small></td><td>7,736 ms</td></tr>
+        <tr><th>Run time, this browser (median of 3)</th><td>1,028 ms</td><td>738 ms</td><td>2,067 ms</td><td>–</td></tr>
+        <tr><th>Clean build</th><td>0.97 s</td><td>3.58 s</td><td>–</td><td>–</td></tr>
+        <tr><th>Rebuild after changing 1 line</th><td>0.58 s</td><td>3.08 s</td><td>–</td><td>–</td></tr>
+        <tr><th>Type-check after changing 1 line</th><td>0.10 s</td><td>0.19 s</td><td>–</td><td>–</td></tr>
+        <tr><th>Run its unit tests</th><td>1.07 s</td><td>7.14 s</td><td>–</td><td>–</td></tr>
+        <tr><th>WebAssembly module (gzipped)</th><td>47 KB (19 KB)</td><td>50 KB (19 KB)</td><td>–</td><td>–</td></tr>
+        <tr><th>Native program</th><td>219 KB</td><td>416 KB</td><td>–</td><td>–</td></tr>
+        <tr><th>Lines of code (with tests)</th><td>672</td><td>415</td><td>164</td><td>152</td></tr>
+        <tr><th>Toolchain on disk</th><td>248 MB <small>+1.6 GB LLVM for WebAssembly</small></td><td>1.4 GB</td><td>–</td><td>–</td></tr>
+        <tr><th>20 edge cases + 1M identical</th><td>pass</td><td>pass</td><td>pass</td><td>pass</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <details>
+      <summary>What this is, and what it isn't</summary>
+      <p>A benchmark built around a simplified reconciliation: one bank line to one ledger line, matched by reference, then by the same amount within three days. It reads messy real-world files properly: Windows line endings, a byte-order mark, <code>;</code> or <code>,</code> separators, quoted fields, Portuguese amounts like <code>1.234,56</code>, negative amounts, three date formats and repeated invoice references. Broken files stop with the exact line and reason. All engines (Blood, Rust, JavaScript, and a Python version used for the native timings) pass the same 20 hand-written edge cases and give identical results line by line on the full million rows.</p>
+      <p>Real reconciliation software also handles split payments (one transfer paying several invoices), tolerances for fees and currency rounding, references buried in free text, and bank formats such as CAMT.053 and MT940. This page doesn't, on purpose: the point is to compare languages on identical work.</p>
+    </details>
+    <details>
+      <summary>How the test works</summary>
+      <p>Each language runs in its own Web Worker and reports back every 50,000 lines, so what you see is the real progress, not a replay. The clock covers reading the files from memory, parsing every line and matching; it doesn't include generating or loading the data. The rules: match by reference first, then by the same amount within three days; amounts are converted to cents without floating point. The code is plain in all three languages, with no hand-tuning. Timings depend on your device and browser, so run it a few times.</p>
+    </details>
+  </section>
+
+  <footer class="foot">Made by Martim Oliveira as an experiment · <a href="https://github.com/MartimOliveiraDev/blood-race">Code, test cases and raw numbers on GitHub</a> · The data is fake.</footer>
+</main>
+<script src="recon-core.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
