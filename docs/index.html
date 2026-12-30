@@ -119,7 +119,7 @@
     </details>
     <details>
       <summary>How the test works</summary>
-      <p>Each language runs in its own Web Worker and reports back every 50,000 lines, so what you see is the real progress, not a replay. The clock covers reading the files from memory, parsing every line and matching; it doesn't include generating or loading the data. The rules: match by reference first, then by the same amount within three days; amounts are converted to cents without floating point. The code is plain in all three languages, with no hand-tuning. Timings depend on your device and browser, so run it a few times.</p>
+      <p>Each language runs in its own Web Worker and reports back every 50,000 lines, so what you see is the real progress, not a replay. The clock covers reading the files from memory, parsing every line and matching; it doesn't include generating or loading the data. The rules: match by reference first, then by the same amount within three days; amounts are converted to cents without floating point. The JavaScript is plain. The Blood and Rust engines were written by an AI agent from the same spec, and the Rust one was tuned more for fewer memory allocations; both are on GitHub. Timings depend on your device and browser, so run it a few times.</p>
     </details>
   </section>
 
