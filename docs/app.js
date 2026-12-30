@@ -226,4 +226,9 @@ $('report').addEventListener('click', () => {
 });
 
 ['A', 'B'].forEach(resetLane);
+// Phones: start smaller (1M rows is ~68 MB copied to two engines).
+if (matchMedia('(max-width: 720px)').matches || (navigator.deviceMemory && navigator.deviceMemory <= 4)) {
+  size = 100000;
+  document.querySelectorAll('[data-n]').forEach((x) => x.setAttribute('aria-checked', String(Number(x.dataset.n) === size)));
+}
 generate(size);
